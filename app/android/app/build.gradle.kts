@@ -186,6 +186,9 @@ android {
     lint {
         // targetSdk 28 is deliberate (see docs/architecture.md); not a Play build.
         disable += "ExpiredTargetSdkVersion"
+        // 本地 fork：lintVitalAnalyzeRelease 在这台 Windows 上会死锁在插件工程上（CPU 不再增长、
+        // 无新产物），release 包不走 Play，直接关掉 release 的 lint 门槛。
+        checkReleaseBuilds = false
     }
 
     androidResources {
