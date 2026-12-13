@@ -1,0 +1,158 @@
+# 自己用的裁剪版构建：ubuntu-latest 上跑，不碰 self-hosted runner。
+#
+# 防死锁是这个文件的主要目的（本地 Windows 上 AGP 的 lintVitalAnalyzeRelease 会
+# 静默死锁：CPU 停止增长、无新产物、进程不退出）。四道闸：
+#   1. job / step 双 timeout-minutes，任何一步卡住都会被 runner 干掉而不是干等；
+#   2. concurrency cancel-in-progress，重复触发直接取消旧的，不排队堆积；
+#   3. Gradle 无守护进程 + 关掉 VFS watch，避免 daemon 卡死还赖着不走；
+#   4. lint 任务用 init script 整体禁用（release 包不上架，lint 不是门槛）。
+# 失败时另有一步无条件打印进程树和 gradle 日志，死锁能看出卡在哪个任务。
+name: Trim APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: 'Flavor to build'
+        required: false
+        default: arm64
+        type: choice
+        options: [arm64, x64]
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'runtime/**'
+      - '.github/workflows/trim-apk.yml'
+      - '.github/gradle/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trim-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TZ: Asia/Shanghai
+  CI: 'true'
+  # 无守护进程：死锁时 runner 杀进程树能收干净，不会留下占着锁的 daemon。
+  GRADLE_OPTS: >-
+    -Xmx3g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=256m
+    -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false
+    -Dorg.gradle.parallel=false -Dorg.gradle.workers.max=2
+    -Dorg.gradle.jvmargs=-Xmx3g
+  FLUTTER_VERSION: '3.50.3'
+  NDK_VERSION: '28.2.13676358'
+
+jobs:
+  apk:
+    name: Build trimmed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+        # Flutter 首次下载引擎产物，网络慢时给足时间。
+        timeout-minutes: 15
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        timeout-minutes: 10
+
+      - name: Install SDK packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;3.22.1"
+        timeout-minutes: 25
+
+      # 四道闸里的第 4 道：lint 整体禁用。
+      - name: Disable lint tasks
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp .github/gradle/no-lint.init.gradle "$HOME/.gradle/init.d/"
+          cat "$HOME/.gradle/init.d/no-lint.init.gradle"
+
+      - name: Restore runtime download cache
+        id: runtime-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: runtime/.cache
+          key: runtime-dl-v1-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
+          restore-keys: runtime-dl-v1-
+
+      - name: Build the Linux runtime
+        run: bash runtime/build-runtime.sh arm64-v8a
+        timeout-minutes: 45
+
+      - name: Save runtime download cache
+        if: ${{ always() }}
+        uses: actions/cache/save@v4
+        with:
+          path: runtime/.cache
+          key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
+
+      - name: flutter pub get
+        working-directory: app
+        run: flutter pub get
+        timeout-minutes: 10
+
+      - name: Build APK
+        working-directory: app
+        env:
+          FLAVOR: ${{ inputs.flavor || 'arm64' }}
+        run: |
+          set -euo pipefail
+          flutter build apk \
+            --release \
+            --flavor "$FLAVOR" \
+            --android-skip-build-dependency-validation \
+            --no-pub
+        timeout-minutes: 40
+
+      # 无条件诊断：卡死时这里能看到卡在哪，而不是只有一个 exit 124。
+      - name: Dump build diagnostics
+        if: ${{ always() }}
+        run: |
+          echo '=== 内存 / 磁盘 ==='
+          free -h || true
+          df -h . || true
+          echo '=== 进程树（按 CPU 排序） ==='
+          ps -eo pid,ppid,etime,stat,pcpu,rss,comm --sort=-pcpu | head -40 || true
+          echo '=== 尾部 gradle 日志 ==='
+          for f in $(find "$HOME/.gradle" -name '*.log' -newermt '-2 hours' 2>/dev/null | head -3); do
+            echo "--- $f"
+            tail -60 "$f" || true
+          done
+          echo '=== 产物 ==='
+          find app/build/app/outputs -name '*.apk' -printf '%p %s bytes\n' 2>/dev/null || true
+
+      - name: Upload APK
+        if: ${{ success() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ inputs.flavor || 'arm64' }}-${{ github.run_number }}
+          path: app/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 14
