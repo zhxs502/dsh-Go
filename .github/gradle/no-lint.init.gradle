@@ -1,0 +1,11 @@
+// 本地 fork 的构建保险：AGP 的 lintVitalAnalyzeRelease 在部分环境下会死锁
+// （CPU 停止增长、无新产物）。release 包不走 Play 商店，lint 门槛直接关掉。
+// 由 .github/workflows/trim-apk.yml 复制到 ~/.gradle/init.d/。
+allprojects {
+    tasks.configureEach { t ->
+        def n = t.name.toLowerCase()
+        if (n.contains('lintvital') || n == 'lint') {
+            t.enabled = false
+        }
+    }
+}
