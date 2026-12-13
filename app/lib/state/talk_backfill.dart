@@ -15,7 +15,6 @@ import 'package:path_provider/path_provider.dart';
 
 import '../companion/companion_memory.dart';
 import '../companion/companion_state.dart';
-import '../tavern/tavern_provider.dart';
 import 'connection_state.dart';
 import 'fork_prompt_receipt.dart';
 import 'hosts_state.dart';
@@ -49,7 +48,7 @@ class TalkBackfill {
     final to = talk.since;
     final host = _ref.read(activeHostProvider);
     final hostSource = 'host:${host.kind.name}:${host.id}';
-    if (!to.isAfter(from) || (talk.filled(_tavern) && talk.filled(_companion) && talk.filled(hostSource))) return;
+    if (!to.isAfter(from) || (talk.filled(_companion) && talk.filled(hostSource))) return;
     talk.filling = true;
     try {
       String? support;
@@ -58,7 +57,6 @@ class TalkBackfill {
       } on Object {
         // No app folder here (tests): only the host's chats.
       }
-      if (support != null && !talk.filled(_tavern)) await _guard(() => _fillTavern(talk, support!, from, to));
       // Her lines are counted from her own records, so her sessions (any she
       // was ever bound to) are skipped on the host.
       var hers = <String>{};
@@ -102,11 +100,6 @@ class TalkBackfill {
   }
 
   Future<void> _fillTavern(TalkDaysController talk, String support, DateTime from, DateTime to) async {
-    // Never opened: nothing to read yet, and opening it would make one. Left
-    // for next time, in case a backup brings one back.
-    if (!File('$support/tavern/tavern.sqlite3').existsSync()) return;
-    final times = await _ref.read(tavernProvider).sentTimes(from, to);
-    talk.fill(_tavern, _byDay(times.map((time) => time.toLocal())), done: true);
   }
 
   Future<List<({int saidAtUtc, int offsetMinutes, String sessionId, String? hostSessionId})>> _companionLines(

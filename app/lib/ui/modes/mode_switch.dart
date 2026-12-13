@@ -20,7 +20,6 @@ import '../common/sheet_title_bar.dart';
 import '../companion/companion_page.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
-import '../tavern/tavern_home_page.dart';
 import '../fx/waves/distortion_wave.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -28,7 +27,7 @@ import '../theme/theme.dart';
 /// The page of a mode other than 工作.
 Widget appModePage(AppMode mode) => switch (mode) {
   AppMode.companion => const CompanionPage(sections: true),
-  AppMode.tavern => const TavernHomePage(),
+  AppMode.tavern => const SizedBox.shrink(),
   AppMode.work => throw ArgumentError.value(mode, 'mode', '工作 is the home, not a page'),
 };
 
