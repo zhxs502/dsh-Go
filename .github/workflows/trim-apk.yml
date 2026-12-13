@@ -42,6 +42,9 @@ env:
     -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false
     -Dorg.gradle.parallel=false -Dorg.gradle.workers.max=2
     -Dorg.gradle.jvmargs=-Xmx3g
+  # 阿里云 maven 镜像在国内快、在 GitHub runner 上会超时并把仓库标成失败状态；
+  # settings.gradle.kts 认这个开关（DSH_MAVEN_MIRRORS=0 时只用 google/mavenCentral）。
+  DSH_MAVEN_MIRRORS: '0'
   FLUTTER_VERSION: '3.50.3'
   NDK_VERSION: '28.2.13676358'
 
